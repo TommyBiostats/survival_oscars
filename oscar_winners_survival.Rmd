@@ -1,0 +1,389 @@
+---
+title: "A Matter of Life, Death and Oscar Winning."
+author: "Tomasz Baczkun & Aladin Ameziane"
+date: "2026-06-11"
+output:
+  pdf_document: default
+
+  
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = F)
+options(knitr.table.format = "latex", booktabs = TRUE)
+```
+
+
+```{r libraries, warning=F, include = F}
+library(dplyr)
+library(survival)
+library(tidyr)
+```
+
+
+
+```{r cleaning, include = F}
+df = read.table('Oscars.txt', sep = '\t', header = T)
+
+sapply(df, function(x) any(is.na(x)))
+
+df |> filter(is.na(FirstNom_Year), Noms > 0)
+df |> filter(is.na(FirstWin_Year), Wins > 0)
+
+
+df$Identity = as.character(df$Identity)
+df$Male <- factor(df$Male,
+                  levels = c(0, 1),
+                  labels = c("female", "male"))
+df$Born_USA = factor(df$Born_USA,
+                     levels = c('Yes', 'No '),
+                     labels = c('Yes', 'No'))
+
+df$status = if_else(df$Alive == 1, 0, 1)
+
+
+sapply(df, class)
+
+df$gender = df$Male
+
+df$time = df$Final - df$Birth
+summary(df$time)
+
+
+```
+## Introduction
+
+Research has shown that positive emotions such as happiness, high life satisfaction, and general optimism are associated with a reduced risk of premature death and lower mortality rates. Although there is no single formula for a happy or satisfied life, one way by which people may achieve this is by being recognized for their work in a field which they consider to be their passion or true purpose. One obvious example of a field where people overwhelmingly consider the work to be their true passion or purpose would be acting and the greatest recognition any actor could receive would be winning an Oscar. As such, based on what has been previously postulated, one might begin to wonder if winning an Oscar leads to an improved life expectancy among actors and actresses.
+
+## 1. Frequency Tables
+
+For the purposes of the data overview, we have created several frequency tables.
+
+```{r frequency tables}
+
+
+splitter2000 = function(v){
+  
+  q25 = quantile(v, .25)
+  q5 = quantile(v, .5)
+  q75 = quantile(v, .75)
+  
+  
+  v_split = case_when(
+    
+    v <= q25 ~ paste('Less than', q25),
+    v > q25 & v <= q5 ~ paste('Between', q25, 'and', q5),
+    v > q5 & v <= q75 ~ paste('Between', q5, 'and', q75),
+    v > q75 ~ paste('Above', q75)
+    
+    
+  )
+  
+   v_split = factor(v_split, levels = c(paste('Less than', q25),
+                                        paste('Between', q25, 'and', q5),
+                                        paste('Between', q5, 'and', q75),
+                                        paste('Above', q75)
+                                        ))
+   return(table(v_split) |> knitr::kable(col.names = c("Number of films", "n")))
+  
+  
+}
+
+
+t1 = splitter2000(df$Films)
+t2 = table(df$Male) |> knitr::kable(col.names = c("Sex", "n"))
+t3 = table(df$Born_USA) |> knitr::kable(col.names = c("Born in USA", "n"))
+t5 = table(df$status) |> knitr::kable(col.names = c("Status", "n"))
+t4 = table(df$Noms) |> knitr::kable(col.names = c("Number of nominations", "n"))
+t6 = table(df$Wins) |> knitr::kable(col.names = c("Number of wins", "n"))
+
+
+
+#knitr::kables(list(t1, t2, t3, t4, t5, t6))
+
+
+
+```
+
+
+
+```{r, results='asis'}
+tables <- list(t1, t2, t3, t4, t5, t6)
+ncol <- 3
+width <- round(1/ncol - 0.03, 2)
+gap <- round((1 - ncol * width) / (ncol - 1), 2)
+rows <- split(tables, ceiling(seq_along(tables) / ncol))
+for (row in rows) {
+  chunks <- sapply(row, function(t) {
+    paste0("\\begin{minipage}[t]{", width, "\\textwidth}", as.character(t), "\\end{minipage}")
+  })
+  cat("\\noindent\n")
+  cat(paste(chunks, collapse = paste0("\\hspace{", gap, "\\textwidth}")))
+  cat("\\par\\bigskip\n")
+}
+```
+
+
+
+## 2. Overall Survival and Gender as Covariate
+
+Before delving deeper into the question of the impact of Oscar winning on life expectancy, we assess the general survival trend among the actors and actresses within our dataset overall, and split by gender to get a general idea of the mortality rate within our sample. 
+
+```{r fitting kaplan meier with gender as covariate}
+
+
+par(mfrow = c(1,2))
+
+fit1 = survfit(Surv(time, status) ~ 1, data = df)
+plot(fit1, main = 'Overal Survival Curve', xlab = 'Age (years)', ylab = 'Survival Probability', conf.int = F)
+
+fit2 = survfit(Surv(time, status) ~ Male, data = df)
+plot(fit2, col = c('red', 'blue'), xlab = 'Age (years)', ylab = 'Survival Probability', main = 'Survival Curves by Gender')
+legend('topright', c('female', 'male'), lwd = 1, col = c('red', 'blue'), cex = 0.7)
+
+
+
+```
+
+```{r testing gender curves}
+
+
+
+
+survdiff(Surv(time, status) ~ gender, data = df)
+
+model1 = coxph(Surv(time, status) ~ gender, data = df)
+
+
+
+
+ub = exp(model1$coefficients + 1.96*sqrt(model1$var))
+lb = exp(model1$coefficients - 1.96*sqrt(model1$var))
+
+hr = exp(model1$coefficients)
+
+data.frame(
+  'Lower Bound' = round(lb, 3),
+  'Hazard Ratio' = round(hr, 3),
+  'Upper Bound' = round(ub, 3),
+  check.names = F) |> knitr::kable(align = 'c', row.names = F)
+
+
+
+
+
+
+```
+Based on the test as well as visually we can see that the survival curves of males and females differ significantly from each other.
+
+We now proceed to look at the effect of winning and being nominated for an Oscar on survival.
+
+## 3. Naive Kaplan Meier - a.k.a. ignoring time dependent nature of winning or being nominated for an Oscar
+
+### Winning an oscar
+
+```{r fitting naive kaplan meier wins}
+
+
+df = df |> mutate(any_wins = factor(if_else(Wins > 0, 'Win', 'No win')),
+                  any_noms = factor(if_else(Noms > 0, 'Nom', 'No nom')))
+
+
+model.anywins = coxph(Surv(time, status) ~ any_wins, data = df)
+
+
+fit <- survfit(Surv(time, status) ~ any_wins, data = df)
+
+plot(fit, col = 1:2, conf.int = F, xlab = 'Age (years)', ylab = 'Survival Probability', main = 'Naïve Survival Curves by Winning an Oscar')
+legend('topright', legend = c('No wins', 'Wins'), lwd = 1, col = 1:2)
+
+
+survdiff(Surv(time, status) ~ any_wins, data = df)
+
+model.anywins
+
+
+
+ub = exp(model.anywins$coefficients + 1.96*sqrt(model.anywins$var))
+lb = exp(model.anywins$coefficients - 1.96*sqrt(model.anywins$var))
+
+hr = exp(model.anywins$coefficients)
+
+data.frame(
+  'Lower Bound' = round(lb, 3),
+  'Hazard Ratio' = round(hr, 3),
+  'Upper Bound' = round(ub, 3),
+  check.names = F) |> knitr::kable(align = 'c', row.names = F)
+
+```
+
+Based on the hazard ratio test and visually as well, we can see that there is a significant difference in survival between Oscar winners and non-Oscar winners with Oscar winners having a 25% lower hazard of dying at any given age and thus a higher general life expectancy.
+
+
+### Being nominated for an Oscar
+
+
+```{r fitting naive kaplan meier nominations}
+
+
+
+
+
+model.anynoms = coxph(Surv(time, status) ~ any_noms, data = df)
+model.anynoms
+
+
+fit <- survfit(Surv(time, status) ~ any_noms, data = df)
+
+plot(fit, col = 1:2, conf.int = F, xlab = 'Age (years)', ylab = 'Survival Probability', main = 'Naïve Survival Curves by Being Nominated for an Oscar')
+legend('topright', legend = c('No noms', 'Noms'), lwd = 1, col = 1:2)
+
+
+survdiff(Surv(time, status) ~ any_noms, data = df)
+
+
+
+ub = exp(model.anynoms$coefficients + 1.96*sqrt(model.anynoms$var))
+lb = exp(model.anynoms$coefficients - 1.96*sqrt(model.anynoms$var))
+
+hr = exp(model.anynoms$coefficients)
+
+data.frame(
+  'Lower Bound' = round(lb, 3),
+  'Hazard Ratio' = round(hr, 3),
+  'Upper Bound' = round(ub, 3),
+  check.names = F) |> knitr::kable(align = 'c', row.names = F)
+
+```
+
+
+Although the plot and hazard ratio resemble that of the Oscar winning analysis, the results of the Wald and likelihood ratio test are both non-significant (p = 0.06) and the log-rank test is barely significant (p = 0.05).
+
+
+## 4. Reflecting on the nature of the data
+
+
+A mistake has been made in the previous analysis. We have treated Oscar winning and Oscar nomination as if they were already determined from birth disregarding the fact that individuals had to live long enough to win an Oscar or to be nominated. This introduces a bias in our estimates because we now falsely assume that someone that lived to 60, won an Oscar, and then lived to 75 spent 75 years as an Oscar winner. That is of course false, they spent 60 years as a non Oscar winner and then the final 15 years of their life as an Oscar winner. The terminology for this particular error is the "Immortal Time Bias". We shall now proceed with a proper way of handling this kind of data - namely "Cox Regression with Time-Dependent Covariates".
+
+
+## 5. Accounting for Immortal Time Bias and extending the model
+
+
+```{r data transformation}
+
+
+
+
+df_long = df |> mutate(first_win = FirstWin_Year) |> pivot_longer(cols = c(Birth, FirstWin_Year), values_to = 'time_start') |> filter(!is.na(time_start)) |>
+  arrange(Identity, time_start) |> group_by(Identity) |> mutate(ord_id = row_number()) |> ungroup() |>
+  mutate(time_end = case_when(
+    ord_id == 2 ~ Final,
+    ord_id == 1 & any_wins == 'No win' ~ Final,
+    ord_id == 1 & any_wins == 'Win' ~ first_win
+  ), new_status = if_else((ord_id == 1 & any_wins == 'No win') | (ord_id == 2 & any_wins == 'Win'), status, 0)) |>  mutate(win = if_else(ord_id == 2, 'Yes', 'No')) |> select(status, Identity, new_status, time_start, time_end, gender, Born_USA, win, ord_id, any_wins) |>
+ group_by(Identity) |> mutate(birth_time = first(time_start)) |> ungroup() |>
+  mutate(time_end = time_end - birth_time, time_start = time_start - birth_time)
+
+#coxph(Surv(time, ))
+
+df_long$win = factor(df_long$win, levels = c('No', 'Yes'))
+
+
+```
+
+```{r fitting proper model with win as covariate}
+
+model_final = coxph(Surv(time_start, time_end, new_status) ~ win, data = df_long)
+
+fit = survfit(Surv(time_start, time_end, new_status) ~ win, data = df_long)
+plot(fit, col = 1:2, xlab = 'Age (years)', ylab = 'Survival Probability', main = 'Survival Curves by Winning an Oscar')
+legend('topright', legend = c('No', 'Yes'), col = 1:2, lwd = 1)
+
+
+
+model_final
+#survdiff(Surv(time_start, time_end, new_status) ~ win, data = df_long)
+
+ub = exp(model_final$coefficients + 1.96*sqrt(model_final$var))
+lb = exp(model_final$coefficients - 1.96*sqrt(model_final$var))
+
+hr = exp(model_final$coefficients)
+
+data.frame(
+  'Lower Bound' = round(lb, 3),
+  'Hazard Ratio' = round(hr, 3),
+  'Upper Bound' = round(ub, 3),
+  check.names = F) |> knitr::kable(align = 'c', row.names = F)
+
+```
+
+After accounting for the immortal time bias, there is no longer a significant difference between survival curves of Oscar winner and non-winnes. This is in line with our expectations, that winning an Oscar could be an effect of a long lifespan, instead of its cause.
+
+
+We extend our univariate cox model to a multivariate one where we include whether or not the individual was born in the USA and their gender as well and find the following hazard ratios.  
+
+
+```{r fitting proper model with win gender and born_usa as covariates}
+
+
+model_final = coxph(Surv(time_start, time_end, new_status) ~ win + Born_USA + gender , data = df_long)
+
+
+
+model_final
+#survdiff(Surv(time_start, time_end, new_status) ~ win, data = df_long)
+
+
+
+ub1 = exp(model_final$coefficients[1] + 1.96*sqrt(diag(model_final$var)[1]))
+lb1 = exp(model_final$coefficients[1] - 1.96*sqrt(diag(model_final$var)[1]))
+hr1 = exp(model_final$coefficients[1])
+
+
+ub2 = exp(model_final$coefficients[2] + 1.96*sqrt(diag(model_final$var)[2]))
+lb2 = exp(model_final$coefficients[2] - 1.96*sqrt(diag(model_final$var)[2]))
+hr2 = exp(model_final$coefficients[2])
+
+
+ub3 = exp(model_final$coefficients[3] + 1.96*sqrt(diag(model_final$var)[3]))
+lb3 = exp(model_final$coefficients[3] - 1.96*sqrt(diag(model_final$var)[3]))
+hr3 = exp(model_final$coefficients[3])
+
+lbs = c(lb1, lb2, lb3)
+ubs = c(ub1, ub2, ub3)
+hrs = c(hr1, hr2, hr3)
+
+nms = names(model_final$coefficients)
+
+data.frame(
+  'Lower Bound' = round(lbs, 3),
+  'Hazard Ratio' = round(hrs, 3),
+  'Upper Bound' = round(ubs, 3),
+  check.names = F,
+  row.names = nms) |> knitr::kable(align = 'c')
+
+
+
+
+
+
+```
+
+It seems that only gender has a significant effect on survival, mimicking the effect found in the general population of women living longer than men overall.
+
+One might also ask why we have opted out from including the number of films made in our multivariate cox model, and the reason is that we would run into a similar scenario as the Oscar winning/nomination and needing to model this variable as time-dependent to avoid the immortal time bias. However modelling the number of films made as time-dependent would go beyond the scope of this report and is not central to the main question we wished to answer.
+
+
+
+## Conclusion
+
+When it comes to longevity and survival based on our sample and analysis, Oscar winning does not seem to significantly affect the life expectancy of actors and actresses. The only variable that seems to significantly influence ones survival is gender, mimicking the trend in the general population where women seem to live longer than men on average
+
+
+
+
+
+
+
+
+
